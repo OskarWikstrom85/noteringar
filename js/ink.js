@@ -2,8 +2,6 @@
 // change the numbers in STANDARD only if Oskar asks for it.
 const { getStroke, getStrokeOutlinePoints } = window.PerfectFreehand;
 
-export const PAGE_W = 820, PAGE_H = 1160; // page units; 1 unit is 1 CSS px on a portrait iPad at normal zoom
-
 export const FEELS = {
   ball: { thinning: 65, full: 55, soft: 50, taper: 0 },  // thicker when pressed, round ends
   ink: { thinning: 100, full: 55, soft: 60, taper: 1 },  // strongest pressure effect, narrow ends
@@ -157,27 +155,11 @@ export function boxOf(s) {
   return b;
 }
 
-export function paint(ctx, s) {
+export function paintStroke(ctx, s) {
   ctx.globalCompositeOperation = s.tool === 'marker' ? 'multiply' : 'source-over'; // the text shows through a marker
   ctx.fillStyle = s.color;
   ctx.fill(pathOf(s));
   ctx.globalCompositeOperation = 'source-over';
-}
-// Draws a page in page units. view = [x0, y0, x1, y1] leaves out strokes that lie outside it.
-export function drawPage(ctx, strokes, view) {
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, PAGE_W, PAGE_H);
-  ctx.fillStyle = '#cfdcf3';
-  for (let y = 107; y < PAGE_H - 20; y += 36) ctx.fillRect(0, y, PAGE_W, 1);
-  ctx.fillStyle = '#eb9aa5';
-  ctx.fillRect(63, 0, 1, PAGE_H);
-  for (const s of strokes) {
-    if (view) {
-      const b = boxOf(s);
-      if (b[2] < view[0] || b[0] > view[2] || b[3] < view[1] || b[1] > view[3]) continue;
-    }
-    paint(ctx, s);
-  }
 }
 
 /* ---------- Eraser ---------- */

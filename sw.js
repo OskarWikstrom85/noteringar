@@ -1,7 +1,12 @@
 // Keeps the whole app on the device so that it works offline. Raise VERSION with every release.
-const VERSION = '1.0.0', PREFIX = 'noteringar-app-', CACHE = PREFIX + VERSION;
+const VERSION = '2.0.0', PREFIX = 'noteringar-app-', CACHE = PREFIX + VERSION;
 const FILES = ['./', 'index.html', 'app.css', 'manifest.webmanifest', 'lib/perfect-freehand.js',
-  'js/app.js', 'js/ink.js', 'js/db.js', 'js/ui.js', 'js/settings.js', 'js/editor.js', 'js/library.js', 'js/panel.js', 'js/backup.js',
+  'js/app.js', 'js/ink.js', 'js/page.js', 'js/files.js', 'js/clip.js', 'js/share.js', 'js/db.js', 'js/ui.js', 'js/settings.js', 'js/editor.js', 'js/library.js', 'js/panel.js', 'js/backup.js',
+  'lib/pdfjs/fonts/FoxitDingbats.pfb', 'lib/pdfjs/fonts/FoxitFixed.pfb', 'lib/pdfjs/fonts/FoxitFixedBold.pfb', 'lib/pdfjs/fonts/FoxitFixedBoldItalic.pfb',
+  'lib/pdfjs/fonts/FoxitFixedItalic.pfb', 'lib/pdfjs/fonts/FoxitSerif.pfb', 'lib/pdfjs/fonts/FoxitSerifBold.pfb', 'lib/pdfjs/fonts/FoxitSerifBoldItalic.pfb',
+  'lib/pdfjs/fonts/FoxitSerifItalic.pfb', 'lib/pdfjs/fonts/FoxitSymbol.pfb', 'lib/pdfjs/fonts/LiberationSans-Bold.ttf', 'lib/pdfjs/fonts/LiberationSans-BoldItalic.ttf',
+  'lib/pdfjs/fonts/LiberationSans-Italic.ttf', 'lib/pdfjs/fonts/LiberationSans-Regular.ttf', 'lib/pdfjs/iccs/CGATS001Compat-v2-micro.icc', 'lib/pdfjs/pdf.js',
+  'lib/pdfjs/pdf.worker.js', 'lib/pdfjs/wasm/jbig2.wasm', 'lib/pdfjs/wasm/openjpeg.wasm', 'lib/pdfjs/wasm/qcms_bg.wasm',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => e.waitUntil(

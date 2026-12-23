@@ -1,20 +1,28 @@
 // All notes live in IndexedDB on this device. Nothing in the app sends them anywhere.
 //   folders { id, name, color, parent }            parent is null or another folder's id
-//   notes   { id, title, folder, created, updated, deleted, pages: [pageId] }
-//   strokes see ink.js; one record per stroke, so saving a line is a small write
+//   notes   { id, title, folder, created, updated, deleted, pages: [pageId], papers: { pageId: paper } }
+//   strokes everything on the pages, see page.js; one record each, so saving a line is a small write
+//   files   { id, note, type, data: ArrayBuffer }  pictures and PDF files. A note never shares a file with another note.
+//   templates { id, name, created, paper, items, files }   the user's own page templates
 //   thumbs  { id: noteId, updated, url }           can always be made again
-const NAME = 'noteringar', VERSION = 1;
+const NAME = 'noteringar', VERSION = 2; // 2 added files and templates, and left everything else as it was
 let opening = null;
 
 function open() {
   return opening ||= new Promise((resolve, reject) => {
     const r = indexedDB.open(NAME, VERSION);
-    r.onupgradeneeded = () => {
+    r.onupgradeneeded = e => {
       const db = r.result;
-      db.createObjectStore('folders', { keyPath: 'id' });
-      db.createObjectStore('notes', { keyPath: 'id' });
-      db.createObjectStore('strokes', { keyPath: 'id' }).createIndex('note', 'note');
-      db.createObjectStore('thumbs', { keyPath: 'id' });
+      if (e.oldVersion < 1) {
+        db.createObjectStore('folders', { keyPath: 'id' });
+        db.createObjectStore('notes', { keyPath: 'id' });
+        db.createObjectStore('strokes', { keyPath: 'id' }).createIndex('note', 'note');
+        db.createObjectStore('thumbs', { keyPath: 'id' });
+      }
+      if (e.oldVersion < 2) {
+        db.createObjectStore('files', { keyPath: 'id' }).createIndex('note', 'note');
+        db.createObjectStore('templates', { keyPath: 'id' });
+      }
     };
     r.onsuccess = () => {
       const db = r.result;
@@ -56,6 +64,13 @@ export const notes = () => all('notes');
 export const thumbs = () => all('thumbs');
 export const note = id => all('notes', s => s.get(id));
 export const strokesOf = async id => (await all('strokes', s => s.index('note').getAll(id))).sort((a, b) => a.n - b.n);
+export const file = id => all('files', s => s.get(id));
+export const fileIds = noteId => all('files', s => s.index('note').getAllKeys(noteId));
+export const putFiles = list => run('files', 'readwrite', s => { for (const f of list) s.files.put(f); });
+export const dropFiles = ids => run('files', 'readwrite', s => { for (const id of ids) s.files.delete(id); });
+export const templates = async () => (await all('templates')).sort((a, b) => a.created - b.created);
+export const putTemplate = t => run('templates', 'readwrite', s => { s.templates.put(t); });
+export const deleteTemplate = id => run('templates', 'readwrite', s => { s.templates.delete(id); });
 export const putFolder = f => run('folders', 'readwrite', s => { s.folders.put(f); });
 export const putNote = n => run('notes', 'readwrite', s => { s.notes.put(n); });
 export const putThumb = t => run('thumbs', 'readwrite', s => { s.thumbs.put(t); });
@@ -74,12 +89,14 @@ export const saveInk = (noteId, put, remove) => run(['strokes', 'notes'], 'readw
 });
 export const dropStrokes = ids => run('strokes', 'readwrite', s => { for (const id of ids) s.strokes.delete(id); });
 
-export const deleteNotes = ids => run(['notes', 'strokes', 'thumbs'], 'readwrite', s => {
+export const deleteNotes = ids => run(['notes', 'strokes', 'files', 'thumbs'], 'readwrite', s => {
   for (const id of ids) {
     s.notes.delete(id);
     s.thumbs.delete(id);
-    const r = s.strokes.index('note').openKeyCursor(IDBKeyRange.only(id));
-    r.onsuccess = () => { const c = r.result; if (c) { s.strokes.delete(c.primaryKey); c.continue(); } };
+    for (const store of [s.strokes, s.files]) {
+      const r = store.index('note').openKeyCursor(IDBKeyRange.only(id));
+      r.onsuccess = () => { const c = r.result; if (c) { store.delete(c.primaryKey); c.continue(); } };
+    }
   }
 });
 // Deletes folders and leaves their notes without a folder.
@@ -93,6 +110,7 @@ export const deleteFolders = ids => run(['folders', 'notes'], 'readwrite', s => 
     c.continue();
   };
 });
-export const addAll = data => run(['folders', 'notes', 'strokes'], 'readwrite', s => {
-  for (const k of ['folders', 'notes', 'strokes']) for (const x of data[k]) s[k].put(x);
+// data: { folders: [...], notes: [...], ... }
+export const addAll = data => run(Object.keys(data), 'readwrite', s => {
+  for (const k of Object.keys(data)) for (const x of data[k]) s[k].put(x);
 });

@@ -1,6 +1,7 @@
 // Settings: pen feel with a place to try it, writing with fingers, storage and backup
 import { STANDARD, FEELS, makePath } from './ink.js';
 import { $, h, box, askYes, tell, toast, saving } from './ui.js';
+import { handOver } from './share.js';
 import { settings, saveSettings, penFeel } from './settings.js';
 import { makeBackup, readBackup, restore } from './backup.js';
 
@@ -92,28 +93,16 @@ export const openSettings = () => box('Inställningar', done => {
 
 /* ---------- Backup ---------- */
 export let hooks = { flush: async () => {}, changed: () => {} };
-// iOS opens the share sheet only right after a tap, so the file is made first and saved with a tap of its own.
+// The file is made first and saved with a tap of its own, see share.js.
 export const backupBox = () => box('Säkerhetskopia', done => {
   const text = h('p', {}, 'Gör i ordning filen …'), save = h('button', { class: 'main', disabled: true }, 'Spara i Filer');
   let ready;
   const finished = () => { settings.lastBackup = Date.now(); saveSettings(); hooks.changed(); done(); };
-  const download = () => {
-    const a = h('a', { href: URL.createObjectURL(ready.file), download: ready.file.name });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-    finished();
-    toast('Filen är sparad bland dina hämtade filer');
-  };
   save.onclick = async () => {
-    const phone = matchMedia('(pointer: coarse)').matches; // on a computer an ordinary download is simpler
-    if (!phone || !navigator.canShare?.({ files: [ready.file] })) return download();
-    try {
-      await navigator.share({ files: [ready.file] });
-      finished();
-      toast('Säkerhetskopian är lämnad till appen du valde');
-    } catch (e) { if (e.name !== 'AbortError') download(); }
+    const how = await handOver([ready.file]);
+    if (!how) return;
+    finished();
+    toast(how === 'shared' ? 'Säkerhetskopian är lämnad till appen du valde' : 'Filen är sparad bland dina hämtade filer');
   };
   hooks.flush().then(makeBackup).then(r => {
     ready = r;
@@ -132,7 +121,7 @@ export function pickRestore() {
     if (!file) return;
     try {
       const data = await readBackup(file), day = new Date(data.created).toLocaleString('sv-SE', { dateStyle: 'long', timeStyle: 'short' });
-      if (!await askYes('Läs in kopian?', `Kopian är från ${day} och har ${data.notes.length} anteckningar. Inget på enheten skrivs över. En anteckning som skiljer sig läggs in som en egen kopia.`, 'Läs in')) return;
+      if (!await askYes('Läs in kopian?', `Kopian är från ${day} och har ${data.count} anteckningar. Inget på enheten skrivs över. En anteckning som skiljer sig läggs in som en egen kopia.`, 'Läs in')) return;
       const r = await saving(restore(data));
       hooks.changed();
       await tell('Klart', `${r.added} tillagda, ${r.copies} inlagda som kopior och ${r.same} fanns redan.`);

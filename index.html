@@ -27,6 +27,7 @@
     <h1>Noteringar</h1>
     <input id="search" type="search" placeholder="Sök på namn eller mapp" aria-label="Sök på namn eller mapp" autocomplete="off">
     <button id="libSettings" data-icon="settings" aria-label="Inställningar"></button>
+    <button id="importPdf" data-icon="pdf"><span>Importera PDF</span></button>
     <button id="newNote" class="main" data-icon="plus"><span>Ny anteckning</span></button>
   </header>
   <div class="cols">
@@ -53,20 +54,25 @@
     <button id="noteTitle" title="Byt namn"></button>
     <button id="undo" data-icon="undo" aria-label="Ångra"></button>
     <button id="redo" data-icon="redo" aria-label="Gör om"></button>
+    <button id="insert" data-icon="plus" aria-label="Lägg till"></button>
+    <button id="export" data-icon="share" aria-label="Exportera"></button>
     <button id="pagesButton" data-icon="pages" aria-label="Sidor"></button>
     <button id="penSettings" data-icon="settings" aria-label="Inställningar"></button>
   </header>
   <div id="bar">
     <div id="tools" role="group" aria-label="Verktyg">
-      <button data-v="pen" data-icon="pen" aria-label="Penna"></button><button data-v="marker" data-icon="marker" aria-label="Överstrykningspenna"></button><button data-v="eraser" data-icon="eraser" aria-label="Sudd"></button>
+      <button data-v="pen" data-icon="pen" aria-label="Penna"></button><button data-v="marker" data-icon="marker" aria-label="Överstrykningspenna"></button><button data-v="eraser" data-icon="eraser" aria-label="Sudd"></button><button data-v="lasso" data-icon="lasso" aria-label="Lasso"></button><button data-v="text" data-icon="text" aria-label="Text"></button><button data-v="shape" data-icon="shape" aria-label="Former"></button>
     </div>
     <div id="colors" role="group" aria-label="Färg"></div>
     <div id="sizes" role="group" aria-label="Tjocklek"></div>
-    <span id="eraserNote" hidden>Suddar hela streck</span>
+    <div id="shapes" role="group" aria-label="Form" hidden></div>
+    <span id="barNote" hidden></span>
+    <button id="paste" hidden>Klistra in</button>
   </div>
   <div id="desk">
     <canvas id="base"></canvas><canvas id="live" aria-label="Skrivyta"></canvas>
     <p id="hint">Skriv här. Det sparas medan du skriver.</p>
+    <div id="actions" role="group" aria-label="Det markerade" hidden></div>
     <button id="addPage" data-icon="plus">Ny sida</button>
     <div id="status"><span id="where"></span><button id="fit" aria-label="Återställ zoom"></button></div>
   </div>
@@ -83,6 +89,7 @@
 </div>
 <div id="toast" role="status" hidden></div>
 <input id="restoreFile" type="file" hidden>
+<input id="pickFile" type="file" hidden>
 <script src="lib/perfect-freehand.js"></script>
 <script type="module" src="js/app.js"></script>
 </body>

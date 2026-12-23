@@ -1,8 +1,9 @@
 import * as db from './db.js';
-import { PAGE_W, PAGE_H, drawPage } from './ink.js';
-import { $, h, icon, askText, askYes, menu, toast, saving } from './ui.js';
+import { PAGE_W, PAGE_H, drawPage, paperOf } from './page.js';
+import { prepare, dropBack, forget } from './files.js';
+import { $, h, icon, askText, askYes, menu, tell, toast, saving } from './ui.js';
 import { settings, saveSettings } from './settings.js';
-import { openNote } from './editor.js';
+import { openNote, isOpen, takePdf } from './editor.js';
 import { openSettings, backupBox, hooks } from './panel.js';
 
 const FOLDER_COLORS = ['#1b3b8f', '#d8344a', '#1c8a4c', '#e07a10', '#7a3fc4', '#0e8aa0'];
@@ -96,8 +97,9 @@ function draw() {
   $('grid').replaceChildren(...list.map(card));
   drawNudge();
 }
+let covers = Promise.resolve(); // one at a time, since a PDF has to be opened to draw its cover
 const seen = new IntersectionObserver(list => {
-  for (const e of list) if (e.isIntersecting) { seen.unobserve(e.target); cover(e.target); }
+  for (const e of list) if (e.isIntersecting) { seen.unobserve(e.target); covers = covers.then(() => cover(e.target)).catch(err => console.warn(err)); }
 }, { rootMargin: '300px' });
 function card(n) {
   const c = h('div', { class: 'cover' }), t = thumbs.get(n.id), where = folderName(n.folder);
@@ -110,11 +112,18 @@ function card(n) {
 // The picture of the first page, made when the card is first seen
 async function cover(el) {
   const n = notes.find(x => x.id === el.dataset.id);
-  if (!n) return;
+  if (!n || !el.isConnected || isOpen()) return;
   const strokes = (await db.strokesOf(n.id)).filter(s => s.page === n.pages[0]);
   const c = h('canvas', { width: 360, height: Math.round(360 * PAGE_H / PAGE_W) }), x = c.getContext('2d');
+  const p = { strokes, paper: n.papers?.[n.pages[0]] };
   x.scale(360 / PAGE_W, 360 / PAGE_W);
-  drawPage(x, strokes);
+  await prepare(p, 360 / PAGE_W);
+  if (isOpen()) { dropBack(p); return; } // drawn next time the library shows
+  drawPage(x, p);
+  const failed = paperOf(p) === 'pdf' && !p.back?.c;
+  dropBack(p);
+  forget();
+  if (failed) return;
   const t = { id: n.id, updated: n.updated, url: c.toDataURL('image/jpeg', 0.8) };
   c.width = c.height = 0;
   thumbs.set(n.id, t);
@@ -126,13 +135,37 @@ export async function open(id) {
   await show();
   return false;
 }
+const blank = title => {
+  const now = Date.now(), at = settings.folder;
+  return { id: db.newId(), title, folder: folders.some(f => f.id === at) ? at : null, created: now, updated: now, deleted: null, pages: [], papers: {} };
+};
 async function newNote() {
-  const now = Date.now(), at = settings.folder, d = new Date();
-  const title = `Anteckning ${d.toLocaleDateString('sv-SE', { day: 'numeric', month: 'short' })} ${d.toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' })}`;
-  const n = { id: db.newId(), title, folder: folders.some(f => f.id === at) ? at : null, created: now, updated: now, deleted: null, pages: [db.newId()] };
+  const d = new Date(), page = db.newId();
+  const n = blank(`Anteckning ${d.toLocaleDateString('sv-SE', { day: 'numeric', month: 'short' })} ${d.toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' })}`);
+  n.pages = [page];
+  n.papers = { [page]: { type: settings.paper } };
   try { await saving(db.putNote(n)); } catch { return; }
   open(n.id);
 }
+// A PDF becomes a note of its own, with one page for each of its pages
+async function importPdf(file) {
+  const n = blank(file.name.replace(/\.pdf$/i, '').slice(0, 120) || 'PDF');
+  toast('Hämtar PDF-filen …');
+  try {
+    const list = await takePdf(file, n.id);
+    n.pages = list.map(p => p.id);
+    n.papers = Object.fromEntries(list.map(p => [p.id, p.paper]));
+    await saving(db.putNote(n));
+  } catch (e) { console.error(e); tell('Det gick inte', e.message); return; }
+  open(n.id);
+}
+$('importPdf').onclick = () => {
+  const input = $('pickFile');
+  input.accept = 'application/pdf,.pdf';
+  input.value = '';
+  input.onchange = () => { if (input.files[0]) importPdf(input.files[0]); };
+  input.click();
+};
 const noteMenu = n => menu(n.title, [
   ['Byt namn', async () => { const title = await askText('Byt namn', n.title, 'Spara'); if (title) act(db.patchNote(n.id, { title, updated: Date.now() })); }],
   ['Flytta till mapp', () => menu('Flytta till', [
