@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<title>Noteringar</title>
+<!-- connect-src 'none' stops the page from sending notes anywhere, even by mistake -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#1b3b8f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Noteringar">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="fail" role="alert" hidden><b>Det gick inte att spara.</b> <span id="failWhy"></span></div>
+
+<div id="library" hidden>
+  <header>
+    <button id="sideButton" data-icon="folder" aria-label="Mappar"></button>
+    <h1>Noteringar</h1>
+    <input id="search" type="search" placeholder="Sök på namn eller mapp" aria-label="Sök på namn eller mapp" autocomplete="off">
+    <button id="libSettings" data-icon="settings" aria-label="Inställningar"></button>
+    <button id="newNote" class="main" data-icon="plus"><span>Ny anteckning</span></button>
+  </header>
+  <div class="cols">
+    <nav aria-label="Mappar">
+      <div id="folders"></div>
+      <button id="newFolder" data-icon="plus">Ny mapp</button>
+      <button id="backup" class="low">Säkerhetskopiera</button>
+    </nav>
+    <main>
+      <div id="update" class="note" hidden><span>Det finns en ny version av appen.</span><button id="updateButton">Uppdatera</button></div>
+      <div id="nudge" class="note" hidden><span id="nudgeText"></span><button id="nudgeButton">Säkerhetskopiera</button></div>
+      <div class="head"><h2 id="heading"></h2>
+        <button id="emptyTrash" hidden>Töm</button>
+        <select id="sort" aria-label="Sortera"><option value="updated">Senast ändrad</option><option value="created">Senast skapad</option><option value="title">Namn</option></select></div>
+      <div id="empty" hidden><p></p><button id="emptyNew" class="main">Skapa en anteckning</button></div>
+      <div id="grid"></div>
+    </main>
+  </div>
+</div>
+
+<div id="editor" hidden>
+  <header>
+    <button id="back" data-icon="back" aria-label="Till biblioteket"></button>
+    <button id="noteTitle" title="Byt namn"></button>
+    <button id="undo" data-icon="undo" aria-label="Ångra"></button>
+    <button id="redo" data-icon="redo" aria-label="Gör om"></button>
+    <button id="pagesButton" data-icon="pages" aria-label="Sidor"></button>
+    <button id="penSettings" data-icon="settings" aria-label="Inställningar"></button>
+  </header>
+  <div id="bar">
+    <div id="tools" role="group" aria-label="Verktyg">
+      <button data-v="pen" data-icon="pen" aria-label="Penna"></button><button data-v="marker" data-icon="marker" aria-label="Överstrykningspenna"></button><button data-v="eraser" data-icon="eraser" aria-label="Sudd"></button>
+    </div>
+    <div id="colors" role="group" aria-label="Färg"></div>
+    <div id="sizes" role="group" aria-label="Tjocklek"></div>
+    <span id="eraserNote" hidden>Suddar hela streck</span>
+  </div>
+  <div id="desk">
+    <canvas id="base"></canvas><canvas id="live" aria-label="Skrivyta"></canvas>
+    <p id="hint">Skriv här. Det sparas medan du skriver.</p>
+    <button id="addPage" data-icon="plus">Ny sida</button>
+    <div id="status"><span id="where"></span><button id="fit" aria-label="Återställ zoom"></button></div>
+  </div>
+</div>
+
+<div id="install" hidden>
+  <div>
+    <img src="icons/icon-180.png" alt="" width="90" height="90">
+    <h1>Lägg appen på hemskärmen först</h1>
+    <ol><li>Tryck på delaknappen i Safari.</li><li>Välj ”Lägg till på hemskärmen”.</li><li>Öppna Noteringar från hemskärmen.</li></ol>
+    <p>Det du skriver här i Safari följer inte med till appen på hemskärmen, och Safari kan rensa det efter en vecka.</p>
+    <button id="anyway">Prova här ändå</button>
+  </div>
+</div>
+<div id="toast" role="status" hidden></div>
+<input id="restoreFile" type="file" hidden>
+<script src="lib/perfect-freehand.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
