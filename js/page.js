@@ -1,5 +1,6 @@
 // Everything that can lie on a page besides ink, the paper under it, and how a whole page is drawn.
 import { paintStroke, boxOf as inkBox, touches as inkTouches } from './ink.js';
+import { paintTable, tableBox } from './table.js';
 import { imageOf } from './files.js';
 import { newId } from './db.js';
 
@@ -11,6 +12,7 @@ new id. They share { id, note, page, n, tool }, where n is the drawing order.
   pen, marker  see ink.js
   shape        { kind: 'line' | 'arrow' | 'rect' | 'ellipse', color, size, a: [x, y], b: [x, y] }
   text         { text, color, size, x, y, w }     size is the height of the letters, w is where lines wrap
+  table        { x, y, cols: [width], rows: [height], color, size }   see table.js
   image        { file, x, y, w, h }               file is an id in the files store
 A page's paper is { type } from PAPERS, or { type: 'pdf', file, nr } for a page of an imported PDF.
 */
@@ -101,15 +103,17 @@ export function straighten(kind, a, b) {
 export const isInk = s => s.tool === 'pen' || s.tool === 'marker';
 export function boxOf(s) {
   if (s.tool === 'image') return [s.x, s.y, s.x + s.w, s.y + s.h];
+  if (s.tool === 'table') return tableBox(s);
   if (s.tool === 'text') { const l = linesOf(s); return [s.x, s.y, s.x + l.w, s.y + l.h]; }
   return inkBox(s.tool === 'shape' ? outline(s) : s);
 }
 export const boxAround = items => items.map(boxOf).reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
-// The eraser takes ink and shapes. Text and pictures are removed with the lasso, so that a swipe can't take them by mistake.
-export const erases = (s, a, b, r) => s.tool !== 'text' && s.tool !== 'image' && inkTouches(s.tool === 'shape' ? outline(s) : s, a, b, r);
+// The eraser takes ink and shapes. Text, tables and pictures are removed with the lasso, so that a swipe can't take them by mistake.
+export const erases = (s, a, b, r) => (isInk(s) || s.tool === 'shape') && inkTouches(s.tool === 'shape' ? outline(s) : s, a, b, r);
 export function itemAt(items, p, r) {
   const hit = s => { if (isInk(s) || s.tool === 'shape') return erases(s, p, p, r); const b = boxOf(s); return p[0] > b[0] - r && p[0] < b[2] + r && p[1] > b[1] - r && p[1] < b[3] + r; };
-  return ordered(items).reverse().find(hit);
+  const all = ordered(items).reverse();
+  return all.find(s => s.tool !== 'table' && hit(s)) || all.find(hit); // what lies in a table comes before the table
 }
 function within(poly, x, y) {
   let odd = false;
@@ -139,6 +143,7 @@ export function moved(s, { k, ox, oy, dx, dy }) {
   const X = x => ox + (x - ox) * k + dx, Y = y => oy + (y - oy) * k + dy, id = newId();
   if (s.tool === 'image') return { ...s, id, x: X(s.x), y: Y(s.y), w: s.w * k, h: s.h * k };
   if (s.tool === 'text') return { ...s, id, x: X(s.x), y: Y(s.y), w: s.w * k, size: s.size * k };
+  if (s.tool === 'table') return { ...s, id, x: X(s.x), y: Y(s.y), cols: s.cols.map(v => v * k), rows: s.rows.map(v => v * k), size: s.size * k };
   if (s.tool === 'shape') return { ...s, id, a: [X(s.a[0]), Y(s.a[1])], b: [X(s.b[0]), Y(s.b[1])], size: s.size * k };
   // Smoothing works on points * z, so dividing z by k gives exactly the same line in the new size
   return { ...s, id, size: s.size * k, z: s.z / k, pts: s.pts.map((v, i) => i % 3 === 0 ? X(v) : i % 3 === 1 ? Y(v) : v) };
@@ -217,7 +222,8 @@ export function snap(v, k, page, size) {
 }
 // The true edges of the things that snap, without room for the width of their lines. Handwriting doesn't snap.
 export function edgesOf(items) {
-  const list = items.filter(s => !isInk(s)).map(s => s.tool !== 'shape' ? boxOf(s) :
+  const tables = items.filter(s => s.tool === 'table'); // a table counts before what is in it
+  const list = (tables.length ? tables : items.filter(s => !isInk(s))).map(s => s.tool !== 'shape' ? boxOf(s) :
     [Math.min(s.a[0], s.b[0]), Math.min(s.a[1], s.b[1]), Math.max(s.a[0], s.b[0]), Math.max(s.a[1], s.b[1])]);
   return list.length ? list.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]) : null;
 }
@@ -233,6 +239,7 @@ export function snapMove(e, dx, dy, page, size) {
 export function paint(ctx, s) {
   if (s.tool === 'text') return paintText(ctx, s);
   if (s.tool === 'shape') return paintShape(ctx, s);
+  if (s.tool === 'table') return paintTable(ctx, s);
   if (s.tool !== 'image') return paintStroke(ctx, s);
   const i = imageOf(s.file);
   if (i?.el) { ctx.drawImage(i.el, s.x, s.y, s.w, s.h); return; }
@@ -240,8 +247,9 @@ export function paint(ctx, s) {
   ctx.fillRect(s.x, s.y, s.w, s.h);
   if (i?.failed) label(ctx, 'Bilden saknas', s.x + 12, s.y + 28);
 }
-// Pictures lie under everything else, so that writing on them always shows
-const ordered = items => items.some(s => s.tool === 'image') ? [...items.filter(s => s.tool === 'image'), ...items.filter(s => s.tool !== 'image')] : [...items];
+// Pictures lie at the bottom and tables next, so that writing on them always shows
+const level = s => s.tool === 'image' ? 0 : s.tool === 'table' ? 1 : 2;
+const ordered = items => items.some(s => level(s) < 2) ? [0, 1, 2].flatMap(l => items.filter(s => level(s) === l)) : [...items];
 // page is { strokes, paper } and, for a PDF page, the picture that files.js made of it.
 // view = [x0, y0, x1, y1] leaves out what lies outside it, hide is a set of items to leave out,
 // under() draws something between the paper and what is on it.

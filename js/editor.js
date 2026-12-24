@@ -5,6 +5,7 @@ import {
   PAGE_W, PAGE_H, PAPERS, FONT, LINE, paint, drawPage, drawPaper, paperOf, isInk, boxOf, boxAround, erases, itemAt, lassoed, moved, straighten,
   GRIDS, drawGrid, snap, snapMove, edgesOf
 } from './page.js';
+import { PAD, MOST, LEAST, linesOf, cellAt, cellBox, cellOf, contentsOf, relayout, addLine, dropLine, growRow, newTable, room } from './table.js';
 import { isReady, prepare, drawPdf, freePicture, dropBack, lend, forget, readImage, countPages } from './files.js';
 import { gather, plant } from './clip.js';
 import { exportBox } from './share.js';
@@ -455,13 +456,19 @@ function drawLive() {
 }
 
 /* ---------- Lasso ---------- */
-let sel = null;  // { page, items, box }: what is picked out
+let sel = null;  // { page, items, box, table, cell }: what is picked out. table is there when it is one table with what is in it.
 let clip = null; // what was last copied; it stays until the app is closed, so it can be put in another note
 const EDGE = 8, GRIP = 22; // screen px: room around the box, and how near a corner counts as on it
 const indexOf = page => pages.indexOf(page);
-function select(page, items) {
-  const had = sel;
-  sel = page && items.length ? { page, items, box: boxAround(items) } : null;
+function select(page, items, cell) {
+  const had = sel, tables = page ? items.filter(s => s.tool === 'table') : [];
+  let table;
+  if (tables.length === 1) {
+    const inside = contentsOf(tables[0], page.strokes);
+    if (items.every(s => s === tables[0] || inside.includes(s))) { table = tables[0]; items = [table, ...inside]; }
+  }
+  sel = page && items.length ? { page, items, table, box: table ? boxOf(table) : boxAround(items) } : null;
+  if (table) sel.cell = [Math.min(cell?.[0] ?? 1e9, table.rows.length - 1), Math.min(cell?.[1] ?? 1e9, table.cols.length - 1)];
   if (!had && !sel) return;
   if (!sel) clearLive(); else scheduleLive();
   actions();
@@ -479,8 +486,33 @@ function grab(e) {
   const p = pointOf(e), g = GRIP / view.z, b = sel.box, m = EDGE / view.z;
   const corner = corners(b).find(c => Math.hypot(p[0] - c[0], p[1] - c[1]) < g);
   if (!corner && (p[0] < b[0] - m || p[0] > b[2] + m || p[1] < b[1] - m || p[1] > b[3] + m)) { cur = null; return false; }
-  cur.drag = { from: p, corner, t: null };
+  cur.drag = { from: p, corner, line: !corner && sel.table && lineAt(sel.table, p), t: null };
   return true;
+}
+// The line in a table that the pen came down on, but not the first ones: those move the whole table
+function lineAt(t, p) {
+  const l = linesOf(t), near = 9 / view.z;
+  for (const [key, k] of [['cols', 0], ['rows', 1]]) {
+    const i = l[key].findIndex((v, n) => n && Math.abs(p[k] - v) < near);
+    if (i > 0) return { key, k, i: i - 1 };
+  }
+  return null;
+}
+function dragTable(dx, dy) { // a line changes one row or column, a corner changes them all
+  const t = sel.table, { corner, line } = cur.drag, by = [dx, dy], b = sel.box, next = {};
+  const aim = (v, k) => settings.grid ? snap(v, k, sel.page, settings.gridSize) : v;
+  if (line) {
+    const { key, k, i } = line, from = linesOf(t)[key][i], most = room(t, key) - t[key].reduce((a, v) => a + v, 0) + t[key][i];
+    const size = Math.min(most, Math.max(LEAST[key] * 0.75, aim(from + t[key][i] + by[k], k) - from));
+    next[key] = t[key].map((v, n) => n === i ? size : v);
+  } else ['cols', 'rows'].forEach((key, k) => {
+    const far = corner[k] > corner[k + 2], still = far ? b[k] : b[k + 2], old = b[k + 2] - b[k], least = LEAST[key] * 0.75 * t[key].length;
+    const size = Math.max(least, Math.min(far ? room(t, key) : still - 4, Math.abs(aim((far ? b[k + 2] : b[k]) + by[k], k) - still)));
+    next[key] = t[key].map(v => v * size / old);
+    if (!far) next[k ? 'y' : 'x'] = still - size;
+  });
+  const r = relayout(t, sel.page.strokes, next);
+  cur.drag.t = { items: r.items };
 }
 function drag(p) {
   const { from, corner, t } = cur.drag, b = sel.box, dx = p[0] - from[0], dy = p[1] - from[1];
@@ -490,6 +522,7 @@ function drag(p) {
     $('actions').hidden = true;
     redraw();
   }
+  if (sel.table && (corner || cur.drag.line)) { dragTable(dx, dy); scheduleLive(); return; }
   const e = settings.grid && edgesOf(sel.items), G = settings.gridSize;
   if (corner && e) {
     // The corner that is held lands on the grid, and the one across from it stays where it is
@@ -503,7 +536,7 @@ function drag(p) {
         return x => a + (x - a) * (at - a) / size;
       };
       const X = to(hx + dx, w, ax, 0), Y = to(hy + dy, hh, ay, 1);
-      cur.drag.t = { item: { ...one, a: [X(one.a[0]), Y(one.a[1])], b: [X(one.b[0]), Y(one.b[1])] } };
+      cur.drag.t = { items: [{ ...one, id: db.newId(), a: [X(one.a[0]), Y(one.a[1])], b: [X(one.b[0]), Y(one.b[1])] }] };
     } else {
       const free = Math.max(0.02, ((hx + dx - ax) * w + (hy + dy - ay) * hh) / (w * w + hh * hh)), big = Math.max(b[2] - b[0], b[3] - b[1]);
       const fits = [Math.abs(w) > 1 && (snap(ax + w * free, 0, sel.page, G) - ax) / w, Math.abs(hh) > 1 && (snap(ay + hh * free, 1, sel.page, G) - ay) / hh].filter(k => k > 0.02);
@@ -523,12 +556,14 @@ function drag(p) {
 }
 function swapFor(items) { // the picked out items are replaced by these, and stay picked out
   const { page, items: old } = sel;
+  const { cell } = sel;
   change({ page: page.id, add: items.filter(s => !old.includes(s)), del: old.filter(s => !items.includes(s)) });
-  select(page, items);
+  select(page, items, cell);
 }
 function drop(c) {
   const t = c.drag.t;
-  if (t?.item) swapFor([{ ...t.item, id: db.newId() }]);
+  if (!t && sel.table) { select(sel.page, sel.items, cellAt(sel.table, ...c.drag.from) || sel.cell); return; } // a tap picks a cell
+  if (t?.items) swapFor(t.items);
   else if (t && (t.k !== 1 || t.dx || t.dy)) swapFor(sel.items.map(s => moved(s, t)));
   else { scheduleLive(); if (t) render(); } // it snapped back to where it was
 }
@@ -537,7 +572,7 @@ function pickOut(index, loop) {
   const one = Math.max(x1 - x0, y1 - y0) * view.z < 8; // a tap picks out what is under it
   const items = one ? [itemAt(page.strokes, loop[0], 10 / view.z)].filter(Boolean) : lassoed(page.strokes, loop);
   clearLive();
-  select(page, items);
+  select(page, items, one && items[0]?.tool === 'table' ? cellAt(items[0], ...loop[0]) : null);
   render();
 }
 function drawOver() {
@@ -560,18 +595,29 @@ function drawOver() {
   const index = indexOf(sel.page), t = cur?.drag?.t;
   const frameIt = () => {
     lctx.setTransform(dpr * view.z, 0, 0, dpr * view.z, dpr * view.x, dpr * (view.y + topOf(index) * view.z));
-    const at = t && !t.item ? (x, y) => [t.ox + (x - t.ox) * t.k + t.dx, t.oy + (y - t.oy) * t.k + t.dy] : (x, y) => [x, y];
-    const box = t?.item ? boxOf(t.item) : [...at(sel.box[0], sel.box[1]), ...at(sel.box[2], sel.box[3])], [x0, y0, x1, y1] = box, e = EDGE * px;
+    const at = t && !t.items ? (x, y) => [t.ox + (x - t.ox) * t.k + t.dx, t.oy + (y - t.oy) * t.k + t.dy] : (x, y) => [x, y];
+    const table = t?.items?.find(s => s.tool === 'table') || (!t && sel.table), box = t?.items ? table ? boxOf(table) : boxAround(t.items) : [...at(sel.box[0], sel.box[1]), ...at(sel.box[2], sel.box[3])], [x0, y0, x1, y1] = box, e = EDGE * px;
     lctx.strokeStyle = '#1f5fd6';
     lctx.lineWidth = 1.5 * px;
     lctx.setLineDash([6 * px, 5 * px]);
     lctx.strokeRect(x0 - e, y0 - e, x1 - x0 + 2 * e, y1 - y0 + 2 * e);
     lctx.setLineDash([]);
+    if (table) {
+      const l = linesOf(table);
+      if (!t) {
+        const [cx0, cy0, cx1, cy1] = cellBox(table, sel.cell);
+        lctx.fillStyle = 'rgb(31 95 214/.13)';
+        lctx.fillRect(cx0, cy0, cx1 - cx0, cy1 - cy0);
+      }
+      lctx.fillStyle = '#1f5fd6'; // marks where the lines can be pulled
+      for (const x of l.cols.slice(1, -1)) lctx.fillRect(x - 3 * px, y0 - 14 * px, 6 * px, 12 * px);
+      for (const y of l.rows.slice(1, -1)) lctx.fillRect(x0 - 14 * px, y - 3 * px, 12 * px, 6 * px);
+    }
     lctx.fillStyle = '#fff';
     lctx.lineWidth = 2 * px;
     for (const [cx, cy] of corners([x0, y0, x1, y1])) { lctx.beginPath(); lctx.arc(cx, cy, 7 * px, 0, 7); lctx.fill(); lctx.stroke(); }
   };
-  if (t?.item) onPage(lctx, index, () => paint(lctx, t.item));
+  if (t?.items) onPage(lctx, index, () => { for (const s of t.items) paint(lctx, s); });
   else if (t) onPage(lctx, index, () => {
     lctx.translate(t.ox + t.dx, t.oy + t.dy);
     lctx.scale(t.k, t.k);
@@ -592,15 +638,34 @@ function placeActions(index) {
   const y = over > 8 ? over : under + hh < vh - 8 ? under : 8;
   el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
 }
-function actions(colors) {
+function changeTable(r, cell, mode) {
+  if (!r) { toast('Det får inte plats fler på sidan'); return; }
+  const { page } = sel;
+  change({ page: page.id, add: r.add, del: r.del });
+  select(page, r.items, cell);
+  actions(mode);
+}
+function actions(mode) {
   const el = $('actions');
   syncPaste();
   if (!sel) { el.hidden = true; return; }
   const { page, items } = sel, b = (label, onclick, cls) => h('button', { onclick, class: cls }, label);
+  if (mode === 'rows' || mode === 'cols') {
+    const t = sel.table, all = page.strokes, k = mode === 'rows' ? 0 : 1, at = sel.cell[k], many = t[mode].length;
+    const to = i => { const c = [...sel.cell]; c[k] = i; return c; };
+    const [before, after, away] = k ? ['Till vänster', 'Till höger', 'Ta bort kolumnen'] : ['Ovanför', 'Under', 'Ta bort raden'];
+    const drop = b(away, () => changeTable(dropLine(t, all, mode, at), to(Math.min(at, many - 2)), mode), 'red');
+    drop.disabled = many < 2;
+    el.replaceChildren(h('span', {}, k ? 'Ny kolumn:' : 'Ny rad:'), b(before, () => changeTable(addLine(t, all, mode, at, at), to(at), mode)),
+      b(after, () => changeTable(addLine(t, all, mode, at + 1, at), to(at + 1), mode)), drop, b('Tillbaka', () => { actions(); scheduleLive(); }));
+    scheduleLive();
+    return;
+  }
+  const colors = mode;
   if (colors) {
     el.replaceChildren(...COLORS[colors].map(([c, name]) => {
       const s = h('button', { class: 'swatch', 'aria-label': name, onclick: () => {
-        swapFor(items.map(i => i.tool === 'image' || (i.tool === 'marker') !== (colors === 'marker') ? i : { ...i, id: db.newId(), color: c }));
+        swapFor(items.map(i => i.tool === 'image' || (sel.table && i !== sel.table) || (i.tool === 'marker') !== (colors === 'marker') ? i : { ...i, id: db.newId(), color: c }));
       } }, h('i'));
       s.style.color = c;
       return s;
@@ -612,6 +677,7 @@ function actions(colors) {
   const cut = () => change({ page: page.id, add: [], del: items });
   el.replaceChildren(...[
     text && b('Ändra text', () => { pick('text'); write(indexOf(page), text); }),
+    sel.table && b('Rad', () => actions('rows')), sel.table && b('Kolumn', () => actions('cols')),
     inks.length && b('Färg', () => actions(inks.every(s => s.tool === 'marker') ? 'marker' : 'pen')),
     b('Kopiera', () => copy(items, 'Kopierat. Klistra in på valfri sida.')),
     b('Klipp ut', async () => { if (await copy(items, 'Urklippt. Klistra in på valfri sida.')) { select(null); cut(); } }),
@@ -654,14 +720,18 @@ let typing = null; // { index, page, old, el, x, y, w, color, size }
 let swallow = false; // the tap that ended the writing must not start a new text
 function writeAt(index, p) {
   if (swallow) return;
-  const old = itemAt(pages[index].strokes.filter(s => s.tool === 'text'), p, 6);
-  write(index, old, p);
+  const texts = pages[index].strokes.filter(s => s.tool === 'text'), old = itemAt(texts, p, 6);
+  const table = !old && pages[index].strokes.findLast(s => s.tool === 'table' && cellAt(s, ...p));
+  if (!table) return write(index, old, p);
+  const cell = cellAt(table, ...p), [x0, y0, x1, y1] = cellBox(table, cell), tall = settings.textSize * LINE;
+  const there = texts.find(s => String(cellOf(table, s)) === String(cell));
+  write(index, there, p, { x: x0 + PAD, y: y0 + Math.max(0, Math.min(PAD, (y1 - y0 - tall) / 2)), w: x1 - x0 - 2 * PAD });
 }
-function write(index, old, p) {
+function write(index, old, p, cell) { // cell is where the text goes in a table
   const size = old?.size || settings.textSize, el = h('textarea', { 'aria-label': 'Text', rows: 1, autocapitalize: 'sentences', spellcheck: 'false' });
   select(null);
-  const x = old ? old.x : Math.max(8, Math.min(PAGE_W - 140, p[0])), y = old ? old.y : Math.max(0, Math.min(PAGE_H - size * LINE, p[1] - size * LINE / 2));
-  typing = { index, page: pages[index], old, el, x, y, w: old?.w || PAGE_W - x - 20, color: old?.color || settings.textColor, size };
+  const x = old ? old.x : cell ? cell.x : Math.max(8, Math.min(PAGE_W - 140, p[0])), y = old ? old.y : cell ? cell.y : Math.max(0, Math.min(PAGE_H - size * LINE, p[1] - size * LINE / 2));
+  typing = { index, page: pages[index], old, el, x, y, w: old?.w || cell?.w || PAGE_W - x - 20, color: old?.color || settings.textColor, size };
   if (old) {
     settings.textColor = old.color;
     el.value = old.text;
@@ -693,7 +763,12 @@ function endText() {
   if (old && old.text === text && old.color === color && old.size === size) { render(); return; }
   if (!text.trim() && !old) { render(); return; }
   const s = { tool: 'text', text, color, size, x, y, w };
-  change({ page: page.id, add: text.trim() ? [{ id: db.newId(), note: note.id, page: page.id, n: old?.n || nextN++, ...s }] : [], del: old ? [old] : [] });
+  if (!text.trim()) { change({ page: page.id, add: [], del: [old] }); return; }
+  const made = { id: db.newId(), note: note.id, page: page.id, n: old?.n || nextN++, ...s }, all = [...page.strokes.filter(i => i !== old), made];
+  const table = all.findLast(i => i.tool === 'table' && cellOf(i, made)), r = table && growRow(table, all, made);
+  const add = r ? r.add : [], del = r ? r.del : [];
+  // The new text itself was never saved, so it must not be on the list of what to take away
+  change({ page: page.id, add: del.includes(made) ? add : [...add, made], del: [...del.filter(i => i !== made), ...old ? [old] : []] });
 }
 document.addEventListener('pointerdown', e => {
   swallow = false;
@@ -701,6 +776,45 @@ document.addEventListener('pointerdown', e => {
   swallow = e.target === live;
   endText();
 }, true);
+
+/* ---------- New table ---------- */
+const tableBox = () => box('Tabell', done => {
+  const n = { rows: 4, cols: 3 }, c = h('canvas', { class: 'tablepad', width: 720, height: 420, 'aria-hidden': 'true' }), x = c.getContext('2d'), show = [];
+  const make = () => newTable(n.rows, n.cols, settings.grid && settings.gridSize);
+  const draw = () => {
+    const t = make(), wide = t.cols[0] * n.cols, tall = t.rows[0] * n.rows, k = Math.min(1, 680 / wide, 380 / tall);
+    x.clearRect(0, 0, 720, 420);
+    x.save();
+    x.translate((720 - wide * k) / 2, (420 - tall * k) / 2);
+    x.scale(k, k);
+    paint(x, { ...t, size: 1.5 / k });
+    x.restore();
+    show.forEach(f => f());
+  };
+  const count = (key, label, one) => {
+    const out = h('output', { id: 'count-' + key }), by = d => () => { n[key] += d; draw(); };
+    const less = h('button', { 'aria-label': `En ${one} mindre`, onclick: by(-1) }, icon('minus')), more = h('button', { 'aria-label': `En ${one} till`, onclick: by(1) }, icon('plus'));
+    show.push(() => { out.textContent = n[key]; less.disabled = n[key] < 2; more.disabled = n[key] >= MOST[key]; });
+    return h('div', { class: 'count' }, h('b', {}, label), less, out, more);
+  };
+  const content = [count('rows', 'Rader', 'rad'), count('cols', 'Kolumner', 'kolumn'), c,
+    h('p', { class: 'small' }, 'Du kan ändra tabellen efteråt: tryck på den med lasson.'),
+    h('div', { class: 'row' }, h('button', { onclick: () => done() }, 'Avbryt'), h('button', { class: 'main', onclick: () => { done(); addTable(make()); } }, 'Lägg till'))];
+  draw();
+  return content;
+});
+function addTable(t) {
+  const { index, x, y } = spot(), page = pages[index], b = boxOf(t), w = b[2], hh = b[3];
+  t.x = Math.max(4, Math.min(PAGE_W - 4 - w, x - w / 2));
+  t.y = Math.max(4, Math.min(PAGE_H - 4 - hh, y - hh / 2));
+  const G = settings.grid ? settings.gridSize : paperOf(page) === 'lined' ? 36 : 0; // the rows follow the lines of the paper
+  if (G) {
+    if (settings.grid) t.x = snap(t.x, 0, page, G);
+    t.y = snap(t.y, 1, page, G);
+    if (t.y + hh > PAGE_H - 4) t.y -= G;
+  }
+  putIn({ files: [], items: [{ id: db.newId(), note: note.id, page: page.id, n: nextN++, ...t }] }, index);
+}
 
 /* ---------- Pictures, PDF files and paper ---------- */
 const choose = (accept, use) => {
@@ -803,6 +917,7 @@ const paperBox = () => box('Papper och mallar', done => {
 });
 // The file picker opens only straight from a tap, so it can't wait for the box to close
 $('insert').onclick = () => box('Lägg till', done => h('div', { class: 'menu' }, [
+  ['Tabell', tableBox],
   ['Bild eller foto', () => choose('image/*', addImage)],
   ['PDF, efter den här sidan', () => choose('application/pdf,.pdf', addPdf)],
   ['Papper och mallar', paperBox]

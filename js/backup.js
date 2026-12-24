@@ -7,7 +7,7 @@ The file is ordinary JSON, laid out with one folder list, one template and one n
 line at a time, and a library full of PDF files never has to fit in the memory at once.
 Points are whole numbers (x and y in hundredths, pressure in thousandths), each stored as the difference from the
 point before, which keeps the file small. Pictures and PDF files are base64.
-Format 1 (app version 1) had no templates, papers or files. Format 2 had only one kind of pen. Both can still be read.
+Format 1 (app version 1) had no templates, papers or files. Format 2 had only one kind of pen and no tables. Both can still be read.
 */
 const UNIT = [100, 100, 1000];
 function encode(f) {
@@ -69,6 +69,7 @@ const okItem = s => {
   if (s.tool === 'image') return str(s.file) && num(s.x) && num(s.y) && s.w > 0 && s.h > 0;
   if (!color(s.color) || !(s.size > 0)) return false;
   if (s.tool === 'text') return str(s.text) && num(s.x) && num(s.y) && s.w > 0;
+  if (s.tool === 'table') return num(s.x) && num(s.y) && [s.cols, s.rows].every(l => Array.isArray(l) && l.length > 0 && l.length <= 100 && l.every(v => num(v) && v > 0));
   if (s.tool === 'shape') return ['line', 'arrow', 'rect', 'ellipse'].includes(s.kind) && point(s.a) && point(s.b);
   return ['pen', 'marker'].includes(s.tool) && s.z > 0 &&
     (s.kind === undefined || isKind(s.kind)) && (s.lean === undefined || (Array.isArray(s.lean) && s.lean.length === s.pts?.length / 3 && s.lean.every(v => v >= 0 && v <= 100))) &&
