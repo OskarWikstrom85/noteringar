@@ -21,6 +21,8 @@ const SHAPES = {
   text: 'M5 7V5h14v2M12 5v14M9 19h6', shape: 'M4 4h10v10H4zM20 14.500a5.500 5.500 0 11-9.500-3.800', line: 'M5 19L19 5', arrow: 'M5 19L19 5M10 5h9v9',
   rect: 'M4 6h16v12H4z', ellipse: 'M12 5.500c5 0 8.500 2.900 8.500 6.500s-3.500 6.500-8.500 6.500S3.500 15.600 3.500 12 7 5.500 12 5.500z',
   share: 'M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2', pdf: 'M6 3h8l4 4v14H6zM14 3v4h4M12 10v7M9 14l3 3 3-3',
+  ruler: 'M3 16.500L16.500 3 21 7.500 7.500 21zM7 12.500l2 2M10 9.500l3 3M13 6.500l2 2', minus: 'M5 12h14',
+  snap: 'M4 9h16M4 15h16M9 4v16M15 4v16',
   left: 'M19 12H5M11 6l-6 6 6 6', right: 'M5 12h14M13 6l6 6-6 6', close: 'M6 6l12 12M18 6L6 18'
 };
 export function icon(name) {

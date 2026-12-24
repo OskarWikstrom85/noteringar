@@ -195,6 +195,40 @@ export function drawPaper(c, page) {
   if (sharp && back?.c) c.drawImage(sharp.c, ...sharp.at);
 }
 
+/* ---------- The grid that things snap to ---------- */
+// A help while drawing, never a part of the page. It lies on the lines of squared, dotted and lined paper when the size is theirs.
+const MM = PAGE_W / 210; // a page is as wide as an A4 sheet
+export const GRIDS = [[3 * MM, 3], [4 * MM, 4], [5 * MM, 5], [6 * MM, 6], [27, 7], [8 * MM, 8], [36, 9], [10 * MM, 10], [12 * MM, 12],
+  [15 * MM, 15], [20 * MM, 20], [25 * MM, 25], [30 * MM, 30], [40 * MM, 40]]; // page units, and what it is called in mm
+const gridStart = page => paperOf(page) === 'lined' ? [63.5, 107.5] : [23.5, 26.5];
+export function drawGrid(c, page, size, px) { // px is the width of a thin line
+  const [x0, y0] = gridStart(page);
+  c.beginPath();
+  for (let x = x0 % size; x < PAGE_W; x += size) { c.moveTo(x, 0); c.lineTo(x, PAGE_H); }
+  for (let y = y0 % size; y < PAGE_H; y += size) { c.moveTo(0, y); c.lineTo(PAGE_W, y); }
+  c.strokeStyle = 'rgb(31 140 170/.42)';
+  c.lineWidth = px;
+  c.stroke();
+}
+// The nearest place on the grid that lies on the page. k is 0 for x and 1 for y.
+export function snap(v, k, page, size) {
+  const from = gridStart(page)[k] % size, last = Math.floor(((k ? PAGE_H : PAGE_W) - from) / size);
+  return from + Math.max(0, Math.min(last, Math.round((v - from) / size))) * size;
+}
+// The true edges of the things that snap, without room for the width of their lines. Handwriting doesn't snap.
+export function edgesOf(items) {
+  const list = items.filter(s => !isInk(s)).map(s => s.tool !== 'shape' ? boxOf(s) :
+    [Math.min(s.a[0], s.b[0]), Math.min(s.a[1], s.b[1]), Math.max(s.a[0], s.b[0]), Math.max(s.a[1], s.b[1])]);
+  return list.length ? list.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]) : null;
+}
+// Changes a move so that the edge that is nearest to a grid line lands on it
+export function snapMove(e, dx, dy, page, size) {
+  return [dx, dy].map((d, k) => {
+    const [a, b] = [e[k], e[k + 2]].map(v => snap(v + d, k, page, size) - v - d);
+    return d + (Math.abs(b) < Math.abs(a) ? b : a);
+  });
+}
+
 /* ---------- A whole page ---------- */
 export function paint(ctx, s) {
   if (s.tool === 'text') return paintText(ctx, s);
@@ -209,9 +243,11 @@ export function paint(ctx, s) {
 // Pictures lie under everything else, so that writing on them always shows
 const ordered = items => items.some(s => s.tool === 'image') ? [...items.filter(s => s.tool === 'image'), ...items.filter(s => s.tool !== 'image')] : [...items];
 // page is { strokes, paper } and, for a PDF page, the picture that files.js made of it.
-// view = [x0, y0, x1, y1] leaves out what lies outside it, hide is a set of items to leave out.
-export function drawPage(ctx, page, view, hide) {
+// view = [x0, y0, x1, y1] leaves out what lies outside it, hide is a set of items to leave out,
+// under() draws something between the paper and what is on it.
+export function drawPage(ctx, page, view, hide, under) {
   drawPaper(ctx, page);
+  under?.();
   for (const s of ordered(page.strokes)) {
     if (hide?.has(s)) continue;
     if (view) {

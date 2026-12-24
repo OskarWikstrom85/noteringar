@@ -1,12 +1,13 @@
 import * as db from './db.js';
 import { isPaper } from './page.js';
+import { isKind } from './pens.js';
 
 /*
 The file is ordinary JSON, laid out with one folder list, one template and one note to a line. So it can be read a
 line at a time, and a library full of PDF files never has to fit in the memory at once.
 Points are whole numbers (x and y in hundredths, pressure in thousandths), each stored as the difference from the
 point before, which keeps the file small. Pictures and PDF files are base64.
-Format 1 (app version 1) had no templates, papers or files. It can still be read.
+Format 1 (app version 1) had no templates, papers or files. Format 2 had only one kind of pen. Both can still be read.
 */
 const UNIT = [100, 100, 1000];
 function encode(f) {
@@ -35,14 +36,14 @@ function toBytes(text) {
   for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
   return out.buffer;
 }
-const packItem = ({ note, ...s }) => s.pts ? { ...s, pts: encode(s.pts) } : s;
-const unpackItem = s => s.pts ? { ...s, pts: decode(s.pts) } : s;
+const packItem = ({ note, ...s }) => s.pts ? { ...s, pts: encode(s.pts), lean: s.lean && Array.from(s.lean) } : s;
+const unpackItem = s => s.pts ? { ...s, pts: decode(s.pts), ...s.lean && { lean: Uint8Array.from(s.lean) } } : s;
 const packFile = async f => ({ id: f.id, type: f.type, data: await toText(f.data) });
 const unpackFile = f => ({ id: f.id, type: f.type, data: toBytes(f.data) });
 
 export async function makeBackup() {
   const notes = await db.notes(), folders = await db.folders(), templates = await db.templates();
-  const parts = [`{"app":"noteringar","format":2,"created":${Date.now()},\n"folders":${JSON.stringify(folders)},\n"templates":[`];
+  const parts = [`{"app":"noteringar","format":3,"created":${Date.now()},\n"folders":${JSON.stringify(folders)},\n"templates":[`];
   let first = true;
   const add = x => { parts.push(new Blob([(first ? '\n' : ',\n') + JSON.stringify(x)])); first = false; };
   for (const t of templates) add({ ...t, items: t.items.map(packItem), files: await Promise.all(t.files.map(packFile)) });
@@ -70,6 +71,7 @@ const okItem = s => {
   if (s.tool === 'text') return str(s.text) && num(s.x) && num(s.y) && s.w > 0;
   if (s.tool === 'shape') return ['line', 'arrow', 'rect', 'ellipse'].includes(s.kind) && point(s.a) && point(s.b);
   return ['pen', 'marker'].includes(s.tool) && s.z > 0 &&
+    (s.kind === undefined || isKind(s.kind)) && (s.lean === undefined || (Array.isArray(s.lean) && s.lean.length === s.pts?.length / 3 && s.lean.every(v => v >= 0 && v <= 100))) &&
     ['ball', 'ink', 'first'].includes(s.pen?.feel) && [s.pen.thinning, s.pen.full, s.pen.soft].every(num) &&
     Array.isArray(s.pts) && s.pts.length > 0 && s.pts.length % 3 === 0 && s.pts.every(num);
 };
@@ -112,13 +114,13 @@ export async function readBackup(file) {
   const start = await file.slice(0, 200).text(), head = /^\{"app":"noteringar","format":(\d+),"created":(\d+),\n/.exec(start);
   let created, each;
   if (head && head[1] !== '1') {
-    if (head[1] !== '2') throw new Error(NEWER);
+    if (head[1] !== '2' && head[1] !== '3') throw new Error(NEWER);
     created = +head[2];
     each = () => entries(file);
   } else {
     const data = parse(await file.text(), 'Filen går inte att läsa. Den är skadad eller inte en säkerhetskopia.');
     if (data?.app !== 'noteringar' || !Array.isArray(data.notes) || !Array.isArray(data.folders)) throw new Error(NOT_OURS);
-    if (data.format !== 1) throw new Error(data.format === 2 ? BROKEN : NEWER);
+    if (data.format !== 1) throw new Error(data.format === 2 || data.format === 3 ? BROKEN : NEWER);
     created = data.created;
     each = async function* () { yield ['folders', data.folders]; for (const n of data.notes) yield ['note', structuredClone(n)]; };
   }

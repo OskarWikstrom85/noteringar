@@ -69,8 +69,18 @@
     <span id="barNote" hidden></span>
     <button id="paste" hidden>Klistra in</button>
   </div>
+  <div id="extra">
+    <div id="case" role="group" aria-label="Pennfack"></div>
+    <div id="kinds" role="group" aria-label="Penntyp"></div>
+    <div id="aids" role="group" aria-label="Hjälpmedel">
+      <button id="rulerButton" data-icon="ruler" aria-label="Linjal"></button>
+      <button id="gridButton" data-icon="snap" aria-label="Rutnät att fästa mot"></button>
+      <div id="gridSize" role="group" aria-label="Rutnätets storlek" hidden><button id="gridLess" data-icon="minus" aria-label="Mindre rutor"></button><output id="gridNow"></output><button id="gridMore" data-icon="plus" aria-label="Större rutor"></button></div>
+    </div>
+  </div>
   <div id="desk">
     <canvas id="base"></canvas><canvas id="live" aria-label="Skrivyta"></canvas>
+    <div id="ruler" hidden><b id="rulerTurn"></b></div>
     <p id="hint">Skriv här. Det sparas medan du skriver.</p>
     <div id="actions" role="group" aria-label="Det markerade" hidden></div>
     <button id="addPage" data-icon="plus">Ny sida</button>

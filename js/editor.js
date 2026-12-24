@@ -1,6 +1,9 @@
-import { makePath, pack } from './ink.js';
+import { STANDARD, paintLive, pack, packLean } from './ink.js';
+import { KINDS, leanOf } from './pens.js';
+import { rulerOn, toggleRuler, drawRuler, onRuler, edgeAt, holdingRuler, holdRuler, followRuler, dropRuler, turnRuler } from './ruler.js';
 import {
-  PAGE_W, PAGE_H, PAPERS, FONT, LINE, paint, drawPage, drawPaper, paperOf, isInk, boxOf, boxAround, erases, itemAt, lassoed, moved, straighten
+  PAGE_W, PAGE_H, PAPERS, FONT, LINE, paint, drawPage, drawPaper, paperOf, isInk, boxOf, boxAround, erases, itemAt, lassoed, moved, straighten,
+  GRIDS, drawGrid, snap, snapMove, edgesOf
 } from './page.js';
 import { isReady, prepare, drawPdf, freePicture, dropBack, lend, forget, readImage, countPages } from './files.js';
 import { gather, plant } from './clip.js';
@@ -62,6 +65,7 @@ export async function openNote(id, leave) {
   $('toast').hidden = true;
   settings.last = id;
   saveSettings();
+  if (rulerOn()) toggleRuler();
   measure();
   const place = settings.places[id];
   view = { x: 0, y: 0, z: fitZoom() };
@@ -130,7 +134,7 @@ function bitmap(p) {
   c.height = Math.round(PAGE_H * s);
   const x = c.getContext('2d');
   x.scale(s, s);
-  drawPage(x, p);
+  drawPage(x, p, null, null, gridOver(x, p, dpr / s));
   p.bmp = { c, s, ok: true };
   return c;
 }
@@ -175,6 +179,8 @@ function visible() {
 }
 const middlePage = () => Math.max(0, Math.min(pages.length - 1, Math.floor((vh / 2 - view.y) / ((PAGE_H + GAP) * view.z))));
 
+// Things snap to this grid while it shows
+const gridOver = (ctx, p, px) => settings.grid ? () => drawGrid(ctx, p, settings.gridSize, px) : null;
 let warmTimer;
 function render() {
   cancelAnimationFrame(frame);
@@ -194,7 +200,7 @@ function render() {
     bctx.beginPath();
     bctx.rect(0, 0, PAGE_W, PAGE_H);
     bctx.clip();
-    drawPage(bctx, p, [-x / z, -top / z, (vw - x) / z, (vh - top) / z], typing?.old ? new Set([typing.old]) : cur?.hide);
+    drawPage(bctx, p, [-x / z, -top / z, (vw - x) / z, (vh - top) / z], typing?.old ? new Set([typing.old]) : cur?.hide, gridOver(bctx, p, 1 / z));
     bctx.restore();
   }
   const foot = y + topOf(pages.length) * z + 14;
@@ -204,6 +210,7 @@ function render() {
   $('fit').textContent = Math.round(z / fitZoom() * 100) + ' %';
   $('fit').hidden = Math.abs(z / fitZoom() - 1) < 0.01;
   $('hint').hidden = pages.length > 1 || pages[0].strokes.length > 0 || paperOf(pages[0]) !== 'lined' || !!cur || !!typing;
+  drawRuler(z, vw, vh);
   if (sel) scheduleLive();
   if (typing) placeText();
   clearTimeout(warmTimer);
@@ -308,7 +315,15 @@ const pageAt = (x, y) => {
   const px = (x - view.x) / view.z, py = (y - view.y) / view.z, i = Math.floor(py / (PAGE_H + GAP));
   return px >= 0 && px <= PAGE_W && i >= 0 && i < pages.length && py - topOf(i) <= PAGE_H ? i : -1;
 };
-const pointOf = e => [r2((e.clientX - rect.left - view.x) / view.z), r2((e.clientY - rect.top - view.y) / view.z - topOf(cur.index)), Math.round((e.pressure || 0) * 1000) / 1000];
+const pointOf = e => {
+  let x = e.clientX - rect.left, y = e.clientY - rect.top;
+  if (cur.edge) [x, y] = cur.edge(x, y);
+  const p = [r2((x - view.x) / view.z), r2((y - view.y) / view.z - topOf(cur.index)), Math.round((e.pressure || 0) * 1000) / 1000];
+  if (cur.leans) p.push(leanOf(e));
+  return p;
+};
+// Where a corner of a shape goes: on the grid when there is one
+const onGrid = (p, page) => settings.grid ? [0, 1].map(k => snap(p[k], k, page, settings.gridSize)) : p.slice(0, 2);
 
 function start(e) {
   rect = live.getBoundingClientRect();
@@ -320,18 +335,22 @@ function start(e) {
   if (index < 0) return;
   const page = pages[index];
   cur = { id: e.pointerId, type: e.pointerType, index, page, t0: e.timeStamp, guess: [] };
+  const pen = tool === 'pen';
+  if (pen || tool === 'marker') {
+    cur.edge = edgeAt(e.clientX - rect.left, e.clientY - rect.top, (pen ? settings.penSize : settings.markerSize) * view.z * 0.45);
+    cur.leans = pen && settings.kind === 'pencil' && e.pointerType === 'pen';
+  }
   const p = pointOf(e);
   if (tool === 'lasso') cur.loop = [p];
   else if (tool === 'text') cur.tap = p;
-  else if (tool === 'shape') cur.shape = { tool, kind: settings.shape, color: settings.penColor, size: settings.penSize, a: p.slice(0, 2), b: p.slice(0, 2) };
+  else if (tool === 'shape') cur.shape = { tool, kind: settings.shape, color: settings.penColor, size: settings.penSize, a: onGrid(p, page), b: onGrid(p, page) };
   else if (tool === 'eraser') {
     Object.assign(cur, { erase: true, at: p, before: page.strokes });
     eraseTo(p);
   } else {
-    const pen = tool === 'pen';
     cur.pts = [p];
     cur.stroke = {
-      tool, color: pen ? settings.penColor : settings.markerColor, size: pen ? settings.penSize : settings.markerSize,
+      tool, ...pen && settings.kind !== 'ball' && { kind: settings.kind }, color: pen ? settings.penColor : settings.markerColor, size: pen ? settings.penSize : settings.markerSize,
       z: r2(view.z), sim: e.pointerType !== 'pen', pen: penFeel()
     };
     live.classList.toggle('marker', !pen);
@@ -351,7 +370,7 @@ function move(e) {
   if (cur.erase) { for (const c of list) eraseTo(pointOf(c)); return; }
   if (cur.tap) { const p = pointOf(e); cur.far ||= Math.hypot(p[0] - cur.tap[0], p[1] - cur.tap[1]) * view.z > 10; return; }
   if (cur.loop) { for (const c of list) cur.loop.push(pointOf(c)); scheduleLive(); return; }
-  if (cur.shape) { cur.shape = { ...cur.shape, b: straighten(cur.shape.kind, cur.shape.a, pointOf(e).slice(0, 2)) }; scheduleLive(); return; }
+  if (cur.shape) { cur.shape = { ...cur.shape, b: onGrid(straighten(cur.shape.kind, cur.shape.a, pointOf(e).slice(0, 2)), cur.page) }; scheduleLive(); return; }
   if (cur.drag) { drag(pointOf(e)); return; }
   const pts = cur.pts;
   for (const c of list) {
@@ -362,7 +381,7 @@ function move(e) {
   }
   const end = pts[pts.length - 1];
   cur.guess = settings.predict && e.getPredictedEvents
-    ? e.getPredictedEvents().slice(0, 2).map(c => { const p = pointOf(c); p[2] = end[2]; return p; }) : [];
+    ? e.getPredictedEvents().slice(0, 2).map(c => { const p = pointOf(c); p[2] = end[2]; if (cur.leans) p[3] = end[3]; return p; }) : [];
   scheduleLive();
 }
 function finish() {
@@ -385,7 +404,8 @@ function finish() {
     change({ page: c.page.id, add: [], del });
     return;
   }
-  const s = { id: db.newId(), note: note.id, page: c.page.id, n: nextN++, ...c.stroke, pts: pack(c.pts) };
+  const s = { id: db.newId(), note: note.id, page: c.page.id, n: nextN++, ...c.stroke, pts: pack(c.pts) }, lean = packLean(c.pts);
+  if (lean) s.lean = lean;
   const op = { page: c.page.id, add: [s], del: [] };
   apply(op);
   remembered(op);
@@ -431,8 +451,7 @@ function drawLive() {
   cur.seen = cur.pts.length;
   const k = dpr * view.z, m = (cur.stroke.size + 6) * k + 60 * dpr, b = cur.box, top = view.y + topOf(cur.index) * view.z;
   dirty = [b[0] * k + view.x * dpr - m, b[1] * k + top * dpr - m, (b[2] - b[0]) * k + 2 * m, (b[3] - b[1]) * k + 2 * m].map(Math.round);
-  const path = makePath(cur.stroke, cur.guess.length ? cur.pts.concat(cur.guess) : cur.pts);
-  onPage(lctx, cur.index, () => { lctx.fillStyle = cur.stroke.color; lctx.fill(path); });
+  onPage(lctx, cur.index, () => paintLive(lctx, cur.stroke, cur.guess.length ? cur.pts.concat(cur.guess) : cur.pts));
 }
 
 /* ---------- Lasso ---------- */
@@ -471,13 +490,34 @@ function drag(p) {
     $('actions').hidden = true;
     redraw();
   }
-  if (corner) {
+  const e = settings.grid && edgesOf(sel.items), G = settings.gridSize;
+  if (corner && e) {
+    // The corner that is held lands on the grid, and the one across from it stays where it is
+    const right = corner[0] > corner[2], low = corner[1] > corner[3], ax = right ? e[0] : e[2], ay = low ? e[1] : e[3], hx = right ? e[2] : e[0], hy = low ? e[3] : e[1];
+    const w = hx - ax, hh = hy - ay, one = sel.items.length === 1 && sel.items[0];
+    if (one.tool === 'shape') { // a shape can change its proportions
+      const to = (v, size, a, k) => { // a flat line has no height to change
+        if (Math.abs(size) < 1) return () => a;
+        let at = snap(v, k, sel.page, G);
+        if ((at - a) * size <= 0) at = a + Math.sign(size) * G;
+        return x => a + (x - a) * (at - a) / size;
+      };
+      const X = to(hx + dx, w, ax, 0), Y = to(hy + dy, hh, ay, 1);
+      cur.drag.t = { item: { ...one, a: [X(one.a[0]), Y(one.a[1])], b: [X(one.b[0]), Y(one.b[1])] } };
+    } else {
+      const free = Math.max(0.02, ((hx + dx - ax) * w + (hy + dy - ay) * hh) / (w * w + hh * hh)), big = Math.max(b[2] - b[0], b[3] - b[1]);
+      const fits = [Math.abs(w) > 1 && (snap(ax + w * free, 0, sel.page, G) - ax) / w, Math.abs(hh) > 1 && (snap(ay + hh * free, 1, sel.page, G) - ay) / hh].filter(k => k > 0.02);
+      const k = fits.sort((p, q) => Math.abs(p - free) - Math.abs(q - free))[0] || free;
+      cur.drag.t = { k: Math.max(12 / big, Math.min(8, 2 * PAGE_H / big, k)), ox: ax, oy: ay, dx: 0, dy: 0 };
+    }
+  } else if (corner) {
     const [cx, cy, ox, oy] = corner, w = cx - ox, hh = cy - oy;
     const k = ((cx + dx - ox) * w + (cy + dy - oy) * hh) / (w * w + hh * hh), big = Math.max(b[2] - b[0], b[3] - b[1]);
     cur.drag.t = { k: Math.max(12 / big, Math.min(8, 2 * PAGE_H / big, k)), ox, oy, dx: 0, dy: 0 };
   } else { // the middle of the box stays on the page, so that nothing can get lost outside it
     const mx = (b[0] + b[2]) / 2, my = (b[1] + b[3]) / 2;
     cur.drag.t = { k: 1, ox: 0, oy: 0, dx: Math.max(-mx, Math.min(PAGE_W - mx, dx)), dy: Math.max(-my, Math.min(PAGE_H - my, dy)) };
+    if (e) { const t = cur.drag.t; [t.dx, t.dy] = snapMove(e, t.dx, t.dy, sel.page, G); }
   }
   scheduleLive();
 }
@@ -487,7 +527,10 @@ function swapFor(items) { // the picked out items are replaced by these, and sta
   select(page, items);
 }
 function drop(c) {
-  if (c.drag.t) swapFor(sel.items.map(s => moved(s, c.drag.t))); else scheduleLive();
+  const t = c.drag.t;
+  if (t?.item) swapFor([{ ...t.item, id: db.newId() }]);
+  else if (t && (t.k !== 1 || t.dx || t.dy)) swapFor(sel.items.map(s => moved(s, t)));
+  else { scheduleLive(); if (t) render(); } // it snapped back to where it was
 }
 function pickOut(index, loop) {
   const page = pages[index], [x0, y0, x1, y1] = loop.reduce((a, p) => [Math.min(a[0], p[0]), Math.min(a[1], p[1]), Math.max(a[2], p[0]), Math.max(a[3], p[1])], [1e9, 1e9, -1e9, -1e9]);
@@ -517,8 +560,8 @@ function drawOver() {
   const index = indexOf(sel.page), t = cur?.drag?.t;
   const frameIt = () => {
     lctx.setTransform(dpr * view.z, 0, 0, dpr * view.z, dpr * view.x, dpr * (view.y + topOf(index) * view.z));
-    const at = t ? (x, y) => [t.ox + (x - t.ox) * t.k + t.dx, t.oy + (y - t.oy) * t.k + t.dy] : (x, y) => [x, y];
-    const [x0, y0] = at(sel.box[0], sel.box[1]), [x1, y1] = at(sel.box[2], sel.box[3]), e = EDGE * px;
+    const at = t && !t.item ? (x, y) => [t.ox + (x - t.ox) * t.k + t.dx, t.oy + (y - t.oy) * t.k + t.dy] : (x, y) => [x, y];
+    const box = t?.item ? boxOf(t.item) : [...at(sel.box[0], sel.box[1]), ...at(sel.box[2], sel.box[3])], [x0, y0, x1, y1] = box, e = EDGE * px;
     lctx.strokeStyle = '#1f5fd6';
     lctx.lineWidth = 1.5 * px;
     lctx.setLineDash([6 * px, 5 * px]);
@@ -528,7 +571,8 @@ function drawOver() {
     lctx.lineWidth = 2 * px;
     for (const [cx, cy] of corners([x0, y0, x1, y1])) { lctx.beginPath(); lctx.arc(cx, cy, 7 * px, 0, 7); lctx.fill(); lctx.stroke(); }
   };
-  if (t) onPage(lctx, index, () => {
+  if (t?.item) onPage(lctx, index, () => paint(lctx, t.item));
+  else if (t) onPage(lctx, index, () => {
     lctx.translate(t.ox + t.dx, t.oy + t.dy);
     lctx.scale(t.k, t.k);
     lctx.translate(-t.ox, -t.oy);
@@ -600,7 +644,8 @@ async function putIn(made, index) { // files first, so that no item can point to
 }
 $('paste').onclick = () => {
   const b = boxAround(clip.items), { index, x, y } = spot();
-  const t = { k: 1, ox: 0, oy: 0, dx: x - (b[0] + b[2]) / 2, dy: y - (b[1] + b[3]) / 2 };
+  const t = { k: 1, ox: 0, oy: 0, dx: x - (b[0] + b[2]) / 2, dy: y - (b[1] + b[3]) / 2 }, e = settings.grid && edgesOf(clip.items);
+  if (e) [t.dx, t.dy] = snapMove(e, t.dx, t.dy, pages[index], settings.gridSize);
   putIn(plant({ ...clip, items: clip.items.map(s => moved(s, t)) }, note.id, pages[index].id, () => nextN++), index);
 };
 
@@ -670,8 +715,12 @@ async function addImage(file) {
   let pic;
   try { pic = await readImage(file); } catch (e) { console.error(e); tell('Det gick inte', 'Bilden går inte att läsa.'); return; }
   if (note?.id !== id || !pages[index]) return;
-  const f = { id: db.newId(), note: id, type: pic.type, data: pic.data }, k = Math.min(1, 420 / pic.w, 520 / pic.h), w = pic.w * k, hh = pic.h * k;
+  const f = { id: db.newId(), note: id, type: pic.type, data: pic.data }, G = settings.gridSize;
+  let k = Math.min(1, 420 / pic.w, 520 / pic.h);
+  if (settings.grid) k = Math.max(1, Math.round(pic.w * k / G)) * G / pic.w; // a whole number of squares wide
+  const w = pic.w * k, hh = pic.h * k;
   const s = { id: db.newId(), note: id, page: pages[index].id, n: nextN++, tool: 'image', file: f.id, x: x - w / 2, y: Math.max(0, Math.min(PAGE_H - hh, y - hh / 2)), w, h: hh };
+  if (settings.grid) [s.x, s.y] = [0, 1].map(i => snap(i ? s.y : s.x, i, pages[index], G));
   putIn({ files: [f], items: [s] }, index);
 }
 // Saves a PDF in a note and gives its pages
@@ -821,11 +870,13 @@ function release(time) {
 function penTakesOver(e) {
   if (hold?.started && e.timeStamp - hold.t0 < 400) view = { ...hold.view };
   for (const f of fingers.values()) f.dead = true;
+  if (holdingRuler()) { dropRuler(e.timeStamp); drawRuler(view.z, vw, vh); }
   hold = null;
   stopGlide();
   if (moving) settle();
 }
 
+const overRuler = e => { const r = live.getBoundingClientRect(); return onRuler(e.clientX - r.left, e.clientY - r.top); };
 live.addEventListener('pointerdown', e => {
   const type = e.pointerType;
   if (type === 'mouse' && e.button !== 0) return;
@@ -842,6 +893,9 @@ live.addEventListener('pointerdown', e => {
     const f = { x: e.clientX, y: e.clientY, dead: cur?.type === 'pen' || e.timeStamp - penAt < 350 };
     fingers.set(e.pointerId, f);
     if (f.dead) return;
+    // A finger on the ruler moves it, and a second one anywhere turns it
+    if (holdingRuler()) { if (active().length < 3) holdRuler(active()); return; }
+    if (!cur && !glide && active().length === 1 && overRuler(e)) { if (moving) settle(); holdRuler(active(), e.timeStamp); return; }
     // A finger may move what is picked out even when only the pen draws
     if (settings.penOnly && settings.tool === 'lasso' && sel && fingers.size === 1 && !glide) {
       rect = live.getBoundingClientRect();
@@ -858,14 +912,18 @@ live.addEventListener('pointerdown', e => {
     hold.t0 = e.timeStamp;
     return;
   }
-  if (!cur) start(e);
+  if (cur) return;
+  if (overRuler(e)) { fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); holdRuler(active(), e.timeStamp); return; }
+  start(e);
 });
 live.addEventListener('pointermove', e => {
   if (e.pointerType === 'pen') penAt = e.timeStamp;
   const f = fingers.get(e.pointerId);
   if (f) { f.x = e.clientX; f.y = e.clientY; }
   if (cur) { if (e.pointerId === cur.id) move(e); return; }
-  if (f && !f.dead) follow(e.timeStamp);
+  if (!f || f.dead) return;
+  if (holdingRuler()) { followRuler(active()); drawRuler(view.z, vw, vh); return; }
+  follow(e.timeStamp);
 });
 function lift(e) {
   const f = fingers.get(e.pointerId);
@@ -876,7 +934,9 @@ function lift(e) {
     if (e.type === 'pointercancel' && cur.type === 'touch') abort(); else finish();
     return;
   }
-  if (!f || f.dead || !hold) return;
+  if (!f || f.dead) return;
+  if (holdingRuler()) { if (active().length) holdRuler(active()); else dropRuler(Infinity); return; }
+  if (!hold) return;
   if (active().length) { const t0 = hold.t0; grip(); hold.t0 = t0; return; }
   const tapped = !hold.started && !moving && e.type === 'pointerup' && fingers.size === 0;
   hold = null;
@@ -894,6 +954,7 @@ let wheelTimer;
 live.addEventListener('wheel', e => {
   e.preventDefault();
   if (cur) return;
+  if (overRuler(e)) { turnRuler(Math.sign(e.deltaY || e.deltaX)); drawRuler(view.z, vw, vh); return; }
   stopGlide();
   moving = true;
   if (e.ctrlKey || e.metaKey) {
@@ -947,8 +1008,69 @@ function syncTools() {
       onclick: () => { settings[kind + 'Size'] = s; if (typing) typing.resized = true; saveSettings(); syncTools(); }
     }, dot);
   }));
+  syncExtra();
   syncHistory();
 }
+/* The second row: favourite pens, kinds of pen, ruler and grid */
+const same = (a, b) => a.tool === b.tool && a.color === b.color && a.size === b.size && (a.tool === 'marker' || a.kind === b.kind);
+const penNow = () => settings.tool === 'marker' ? { tool: 'marker', color: settings.markerColor, size: settings.markerSize }
+  : settings.tool === 'pen' ? { tool: 'pen', kind: settings.kind, color: settings.penColor, size: settings.penSize } : null;
+const nameIn = (list, v) => list.find(x => x[0] === v)?.[1];
+const penName = p => [p.tool === 'marker' ? 'Överstrykningspenna' : nameIn(KINDS, p.kind), nameIn(COLORS[p.tool], p.color) || 'Egen färg', nameIn(SIZES[p.tool], p.size)].filter(Boolean).join(', ');
+// A short line written with the pen, 38 x 30
+function sample({ tool, kind, size, color }) {
+  const c = h('canvas', { width: 114, height: 90 }), x = c.getContext('2d'), marker = tool === 'marker';
+  x.scale(3, 3);
+  const pts = Array.from({ length: 25 }, (_, i) => marker ? [9 + i * 20 / 24, 15, 0.3] : [6 + i * 26 / 24, 15 + 7 * Math.sin(i / 24 * 2 * Math.PI), 0.12 + 0.3 * i / 24]);
+  paintLive(x, { tool, kind, color, size: marker ? size * 0.55 : Math.min(size, 8), z: 1, sim: false, pen: STANDARD }, pts);
+  return c;
+}
+function usePen(p) {
+  if (!COLORS[p.tool].some(([c]) => c === p.color)) settings.custom = p.color;
+  settings[p.tool + 'Color'] = p.color;
+  settings[p.tool + 'Size'] = p.size;
+  if (p.tool === 'pen') settings.kind = p.kind;
+  pick(p.tool);
+}
+function setCase(list) { settings.penCase = list; saveSettings(); syncExtra(); }
+const gridIndex = () => Math.max(0, GRIDS.findIndex(g => g[0] > settings.gridSize - 0.01));
+function syncExtra() {
+  const now = penNow(), list = settings.penCase, had = now && list.some(p => same(p, now));
+  $('case').replaceChildren(...list.map(p => {
+    const on = !!now && same(p, now), name = penName(p);
+    return h('button', { class: 'kept', 'aria-label': name, title: name, 'aria-pressed': String(on), onclick: () => on ? menu(name, [
+      ['Lägg först', () => setCase([p, ...list.filter(q => q !== p)])],
+      ['Ta bort ur pennfacket', () => setCase(list.filter(q => q !== p)), true]
+    ]) : usePen(p) }, sample(p));
+  }), h('button', { 'aria-label': 'Spara pennan i pennfacket', title: 'Spara pennan i pennfacket', disabled: !now || had, onclick: () => {
+    setCase([...list, now]);
+    $('case').scrollLeft = 1e6;
+    toast('Pennan ligger i pennfacket. Tryck på den igen för att flytta eller ta bort den.');
+  } }, icon('plus')));
+  $('kinds').hidden = settings.tool !== 'pen';
+  $('kinds').replaceChildren(...KINDS.map(([v, name]) => h('button', {
+    'aria-label': name, title: name, 'aria-pressed': String(settings.kind === v), onclick: () => { settings.kind = v; saveSettings(); syncExtra(); }
+  }, sample({ tool: 'pen', kind: v, size: v === 'fountain' ? 5 : 3, color: settings.kind === v ? '#122a69' : '#ffffff' }))));
+  $('rulerButton').setAttribute('aria-pressed', String(rulerOn()));
+  $('gridButton').setAttribute('aria-pressed', String(settings.grid));
+  $('gridSize').hidden = !settings.grid;
+  const i = gridIndex();
+  $('gridNow').textContent = GRIDS[i][1] + ' mm';
+  $('gridLess').disabled = i === 0;
+  $('gridMore').disabled = i === GRIDS.length - 1;
+}
+$('rulerButton').onclick = () => { toggleRuler(vw, vh); drawRuler(view.z, vw, vh); syncExtra(); };
+function setGrid(on, by = 0) {
+  settings.grid = on;
+  settings.gridSize = GRIDS[gridIndex() + by][0];
+  saveSettings();
+  pages.forEach(changed);
+  syncExtra();
+  render();
+}
+$('gridButton').onclick = () => setGrid(!settings.grid);
+$('gridLess').onclick = () => setGrid(true, -1);
+$('gridMore').onclick = () => setGrid(true, 1);
 $('tools').onclick = e => { const b = e.target.closest('button'); if (b) pick(b.dataset.v); };
 $('undo').onclick = undo;
 $('redo').onclick = redo;

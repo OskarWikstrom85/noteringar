@@ -15,4 +15,4 @@ Det finns inget byggsteg. Höj `VERSION` i `sw.js` vid varje ändring, annars f�
 
 Strecken ritas med [perfect-freehand](https://github.com/steveruizok/perfect-freehand) (MIT). PDF-filer visas med [PDF.js](https://github.com/mozilla/pdf.js) 5.4.624 (Apache 2.0), som klarar Safari 16.4 och senare. Den ligger i `lib/pdfjs`, från paketet `pdfjs-dist` (`legacy/build`, `wasm`, `standard_fonts`, `iccs`), med `.mjs` ändrat till `.js`.
 
-Anteckningar och säkerhetskopior från version 1 ska alltid gå att läsa. Ändra databasen bara genom att höja `VERSION` i `js/db.js` och lägga till ett steg i `onupgradeneeded`.
+Anteckningar och säkerhetskopior från version 1 och 2 ska alltid gå att läsa. Ändra databasen bara genom att höja `VERSION` i `js/db.js` och lägga till ett steg i `onupgradeneeded`.
