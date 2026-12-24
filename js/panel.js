@@ -46,10 +46,17 @@ function tryPad() {
 export const openSettings = () => box('Inställningar', done => {
   const pad = tryPad(), all = [];
   const changed = () => { all.forEach(f => f()); saveSettings(); pad.draw(); };
+  // The sliders go from 0 to 200 and show half of it, so that 100 % is twice what it was in version 3.0.
+  // The values kept in the settings and with each stroke mean the same as before.
   const slider = (key, label, note, min) => {
-    const out = h('output'), input = h('input', { type: 'range', id: 'set-' + key, min, max: 100, step: 5 });
+    const out = h('output'), input = h('input', { type: 'range', id: 'set-' + key, min, max: 200, step: 5 });
     input.oninput = () => { settings[key] = +input.value; changed(); };
-    all.push(() => { input.value = settings[key]; out.textContent = settings[key] + ' %'; input.disabled = settings.feel === 'first'; });
+    all.push(() => {
+      input.value = settings[key];
+      out.textContent = String(settings[key] / 2).replace('.', ',') + ' %';
+      input.setAttribute('aria-valuetext', out.textContent);
+      input.disabled = settings.feel === 'first';
+    });
     return h('label', { class: 'slider' }, h('span', {}, h('b', {}, label), out), input, h('small', {}, note));
   };
   const check = (key, label, note, disabled) => {

@@ -1,5 +1,5 @@
 // Keeps the whole app on the device so that it works offline. Raise VERSION with every release.
-const VERSION = '3.0.0', PREFIX = 'noteringar-app-', CACHE = PREFIX + VERSION;
+const VERSION = '3.1.0', PREFIX = 'noteringar-app-', CACHE = PREFIX + VERSION;
 const FILES = ['./', 'index.html', 'app.css', 'manifest.webmanifest', 'lib/perfect-freehand.js',
   'js/app.js', 'js/ink.js', 'js/smooth.js', 'js/pens.js', 'js/ruler.js', 'js/table.js', 'js/page.js', 'js/files.js', 'js/clip.js', 'js/share.js', 'js/db.js', 'js/ui.js', 'js/settings.js', 'js/editor.js', 'js/library.js', 'js/panel.js', 'js/backup.js',
   'lib/pdfjs/fonts/FoxitDingbats.pfb', 'lib/pdfjs/fonts/FoxitFixed.pfb', 'lib/pdfjs/fonts/FoxitFixedBold.pfb', 'lib/pdfjs/fonts/FoxitFixedBoldItalic.pfb',

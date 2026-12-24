@@ -20,10 +20,10 @@ kind is one of KINDS in pens.js, and strokes from before version 3 have none: th
 for a pencil that leaned: a Uint8Array with 0 (as when writing) to 100 (nearly flat) for each point.
 */
 
-// Pressure -> width, as a share of the chosen size
-const widthAt = (p, pen) => 1 + pen.thinning / 100 * (1.4 * pressed(p, pen) - 0.65);
+// Pressure -> width, as a share of the chosen size. thinning goes up to 200, where a light touch would give no width at all.
+const widthAt = (p, pen) => Math.max(0.12, 1 + pen.thinning / 100 * (1.4 * pressed(p, pen) - 0.65));
 function outlinePx(pts, width, pen, sim) {
-  const thinning = pen.thinning / 100;
+  const thinning = Math.min(1, pen.thinning / 100);
   const plain = () => getStroke(pts, { size: width, thinning, streamline: 0.35, smoothing: 0.5, simulatePressure: sim, last: true });
   if (pen.feel === 'first' || !pen.soft) return plain();
   const line = resample(pts);
@@ -81,7 +81,7 @@ export function boxOf(s) {
       b[0] = Math.min(b[0], s.pts[i]); b[1] = Math.min(b[1], s.pts[i + 1]);
       b[2] = Math.max(b[2], s.pts[i]); b[3] = Math.max(b[3], s.pts[i + 1]);
     }
-    const m = s.size * (s.lean ? 2.4 : 1) + 2; // a leaning pencil is broader
+    const m = s.size * (s.lean ? 2.4 : s.kind === 'fountain' ? 1.3 : 1) + 2; // a leaning pencil is broader
     boxes.set(s, b = [b[0] - m, b[1] - m, b[2] + m, b[3] + m]);
   }
   return b;
